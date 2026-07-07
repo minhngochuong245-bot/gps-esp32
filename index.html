@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>He Thong Theo Doi GPS - ESP32</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #141e30, #243b55);
+            color: #f5f5f7;
+            padding: 30px 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+        h1 {
+            color: #ffffff;
+            font-size: 24px;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            text-align: center;
+        }
+        .subtitle {
+            color: #a0a0ab;
+            font-size: 14px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 16px;
+            max-width: 900px;
+            width: 100%;
+        }
+        .card {
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(15px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+            text-align: center;
+            transition: transform 0.2s;
+        }
+        .card:hover {
+            transform: translateY(-2px);
+        }
+        .card h3 {
+            margin-bottom: 10px;
+            color: #ccc;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .card .value {
+            font-size: 22px;
+            font-weight: bold;
+            color: #29b6f6;
+        }
+        .full-width {
+            grid-column: span 2;
+        }
+        #map {
+            grid-column: span 2;
+            width: 100%;
+            height: 450px;
+            min-height: 450px;
+            margin-top: 10px;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0,0,0,.4);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            background: #e0e0e0;
+        }
+        .status-on { color: #66bb6a !important; }
+        .status-off { color: #ef5350 !important; }
+        
+        .time-container {
+            grid-column: span 2;
+            text-align: center;
+            color: #ccc;
+            font-size: 14px;
+            margin-top: -5px;
+            margin-bottom: 5px;
+        }
+
+        .btn-update {
+            margin-top: 25px;
+            padding: 12px 30px;
+            background-color: #0288d1;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 15px;
+            font-weight: 600;
+            transition: background-color 0.2s;
+            box-shadow: 0 3px 6px rgba(0,0,0,0.2);
+        }
+        .btn-update:hover { 
+            background-color: #01579b; 
+        }
+    </style>
+</head>
+<body>
+
+    <h1>He Thong Dinh Vi GPS ESP32</h1>
+    <div class="subtitle">Du lieu dong bo truc tiep tu Blynk IOT Server</div>
+
+    <div class="container">
+        <div class="card">
+            <h3>Vi do (Latitude)</h3>
+            <div class="value" id="lat-val">--</div>
+        </div>
+
+        <div class="card">
+            <h3>Kinh do (Longitude)</h3>
+            <div class="value" id="lng-val">--</div>
+        </div>
+
+        <div id="map"></div>
+
+        <div class="time-container">
+            Cap nhat lan cuoi: <span id="time">--:--:--</span>
+        </div>
+
+        <div class="card">
+            <h3>Toc do</h3>
+            <div class="value" id="speed-val">-- km/h</div>
+        </div>
+
+        <div class="card">
+            <h3>So ve tinh</h3>
+            <div class="value" id="sat-val">--</div>
+        </div>
+
+        <div class="card full-width">
+            <h3>Trang thai tin hieu GPS</h3>
+            <div class="value" id="status-val">Dang kiem tra...</div>
+        </div>
+    </div>
+
+    <button class="btn-update" onclick="fetchAllData()">Cap nhat ngay</button>
+
+    <script>
+        const BLYNK_AUTH_TOKEN = "dfHsnD1Qkb_1nv0eh09OBBET_h3x7mRX";
+        const BLYNK_SERVER = "sgp1.blynk.cloud"; 
+
+        // Khoi tao ban do mac dinh tai vi tri gan Truong DH Quoc Te Hong Bang nhu trong anh cua ban
+        var map = L.map('map').setView([10.8016, 106.7118], 16);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+
+        // Reset lai kích thuoc ban do tranh loi hiển thi
+        setTimeout(function() {
+            map.invalidateSize();
+        }, 500);
+
+        let marker = L.marker([10.8016, 106.7118]).addTo(map);
+
+        async function getBlynkValue(pin) {
+            const url = `https://${BLYNK_SERVER}/external/api/get?token=${BLYNK_AUTH_TOKEN}&${pin}`;
+            try {
+                const response = await fetch(url);
+                if (response.ok) {
+                    const text = await response.text();
+                    return text.trim();
+                }
+                return "--";
+            } catch (error) {
+                console.error("Loi lay du lieu chan " + pin, error);
+                return "--";
+            }
+        }
+
+        async function fetchAllData() {
+            console.log("Dang dong bo du lieu voi Blynk...");
+            
+            const latStr = await getBlynkValue("V0");
+            const lngStr = await getBlynkValue("V1");
+            const speed = await getBlynkValue("V2");
+            const sat = await getBlynkValue("V3");
+            const statusGps = await getBlynkValue("V4");
+
+            // 1. Hien thi van ban dang text tho len cac o thẻ
+            document.getElementById("lat-val").innerText = (latStr !== "" && latStr !== null ? latStr : "--");
+            document.getElementById("lng-val").innerText = (lngStr !== "" && lngStr !== null ? lngStr : "--");
+
+            // 2. Kiem tra bao ve: Tranh chuoi thieu nhu "10.8" lam lỗi duong ke ban do
+            if (latStr !== "--" && lngStr !== "--" && latStr !== "" && lngStr !== "") {
+                
+                // Neu chuoi qua ngan (thieu phần thap phan phia sau), bo qua de cho thiet bi gui du chuoi
+                if(latStr.length > 5 && lngStr.length > 5) {
+                    let latitude = parseFloat(latStr);
+                    let longitude = parseFloat(lngStr);
+
+                    // Kiem tra gia tri nam trong khoang hop le cua Viet Nam
+                    if (!isNaN(latitude) && !isNaN(longitude) && latitude > 8.0 && latitude < 24.0 && longitude > 100.0 && longitude < 110.0) {
+                        marker.setLatLng([latitude, longitude]);
+                        map.setView([latitude, longitude], 16);
+                    }
+                } else {
+                    console.warn("Toa do nhan duoc dang thieu ky tu decimal, dang cho thiet bi cap nhat lai...");
+                }
+            }
+
+            // Hien thi toc do va ve tinh
+            document.getElementById("speed-val").innerText = (speed !== "" && speed !== "--" ? speed : "0") + " km/h";
+            document.getElementById("sat-val").innerText = (sat !== "" && sat !== "--" ? sat : "0");
+
+            // Cap nhat trang thai ket noi GPS
+            const statusElem = document.getElementById("status-val");
+            if (statusGps === "1") {
+                statusElem.innerText = "Da dinh vi (Dang hoat dong)";
+                statusElem.className = "value status-on";
+            } else {
+                statusElem.innerText = "Mat tin hieu GPS / Dang do song ve tinh...";
+                statusElem.className = "value status-off";
+            }
+
+            document.getElementById("time").innerText = new Date().toLocaleTimeString();
+        }
+
+        // Chay lan dau tien va thiết lap chu ky tu dong cap nhat moi 5 giay
+        fetchAllData();
+        setInterval(fetchAllData, 5000);
+    </script>
+</body>
+</html>
